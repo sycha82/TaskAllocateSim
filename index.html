@@ -1,0 +1,2417 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LX 판토스 브랜드 작업 할당 시뮬레이터</title>
+  
+  <!-- React -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel Standalone -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <!-- XLSX -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #1a1a1a;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    
+    // Lucide React 아이콘 대체 (간단한 SVG)
+    const Play = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+      </svg>
+    );
+    
+    const Pause = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <rect x="6" y="4" width="4" height="16"></rect>
+        <rect x="14" y="4" width="4" height="16"></rect>
+      </svg>
+    );
+    
+    const RotateCcw = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <polyline points="1 4 1 10 7 10"></polyline>
+        <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+      </svg>
+    );
+    
+    const Download = ({ size = 16 }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" y1="15" x2="12" y2="3"></line>
+      </svg>
+    );
+    
+    const Upload = ({ size = 16 }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+    );
+
+const EquipmentSchedulerV2 = () => {
+  const [compareMode, setCompareMode] = useState(false);
+  const [algorithm1, setAlgorithm1] = useState('roundrobin');
+  const [algorithm2, setAlgorithm2] = useState('optimize');
+  const [jobs, setJobs] = useState([]);
+  const [batch1Count, setBatch1Count] = useState(30);
+  const [batch2Count, setBatch2Count] = useState(0);
+  const [batch3Count, setBatch3Count] = useState(0);
+  
+  // 작업 생성 파라미터
+  const [jobSizeMin, setJobSizeMin] = useState(1);
+  const [jobSizeMax, setJobSizeMax] = useState(5);
+  const [urgentRate, setUrgentRate] = useState(30);
+  
+  // 설비 설정
+  const [equipmentConfigs, setEquipmentConfigs] = useState([
+    { id: 1, name: '설비 1', speed: 1.0, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' },
+    { id: 2, name: '설비 2', speed: 0.8, minSize: 1, maxSize: 2, excludeSizes: [], excludeSizesInput: '' },
+    { id: 3, name: '설비 3', speed: 1.2, minSize: 4, maxSize: 5, excludeSizes: [], excludeSizesInput: '' }
+  ]);
+  
+  // 시뮬레이션 상태
+  const [isRunning, setIsRunning] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  
+  // 토스트 알림
+  const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
+  
+  // 첫번째 알고리즘 결과
+  const [equipmentStates1, setEquipmentStates1] = useState([]);
+  const [waitingQueue1, setWaitingQueue1] = useState([]);
+  const [allocationLogs1, setAllocationLogs1] = useState([]);
+  const [stats1, setStats1] = useState(null);
+  
+  // 두번째 알고리즘 결과
+  const [equipmentStates2, setEquipmentStates2] = useState([]);
+  const [waitingQueue2, setWaitingQueue2] = useState([]);
+  const [allocationLogs2, setAllocationLogs2] = useState([]);
+  const [stats2, setStats2] = useState(null);
+  
+  const [showComparison, setShowComparison] = useState(false);
+  
+  const [arrivedBatches, setArrivedBatches] = useState([1]); // 현재 도착한 차수들
+  const [selectedScenario, setSelectedScenario] = useState(null); // 현재 선택된 시나리오
+  
+  // 리사이저블 패널
+  const [leftWidth, setLeftWidth] = useState(50); // 퍼센트
+  const [isResizing, setIsResizing] = useState(false);
+  
+  const intervalRef = useRef(null);
+
+  const algorithmOptions = [
+    { value: 'roundrobin', label: '[사전할당] Round Robin' },
+    { value: 'loadbalance', label: '[사전할당] 부하 분산' },
+    { value: 'optimize', label: '[사전할당] 최적화 (작은 작업 우선)' },
+    { value: 'optimize-large', label: '[사전할당] 최적화 (큰 작업 우선)' },
+    { value: 'realtime', label: '실시간 할당' }
+  ];
+
+  // 리사이저 마우스 이벤트
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const handleMouseMove = (e) => {
+      const newLeftWidth = (e.clientX / window.innerWidth) * 100;
+      if (newLeftWidth >= 20 && newLeftWidth <= 80) {
+        setLeftWidth(newLeftWidth);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing]);
+
+  // 토스트 알림 표시
+  const showToast = (message, type = 'success') => {
+    setToast({ show: true, message, type });
+    setTimeout(() => {
+      setToast({ show: false, message: '', type: 'success' });
+    }, 4000);
+  };
+
+  // 작업 생성
+  const generateJobs = () => {
+    // 단순한 색상 팔레트 (5가지)
+    const colorPalette = [
+      '#60a5fa', // 파란색
+      '#34d399', // 초록색
+      '#a78bfa', // 보라색
+      '#fbbf24', // 노란색
+      '#f87171', // 빨간색
+    ];
+    
+    const newJobs = [];
+    let idCounter = 1;
+    
+    // 1차 작업 생성
+    for (let i = 0; i < batch1Count; i++) {
+      newJobs.push({
+        id: idCounter++,
+        size: Math.floor(Math.random() * (jobSizeMax - jobSizeMin + 1)) + jobSizeMin,
+        priority: Math.random() * 100 < urgentRate ? 'high' : 'normal',
+        batch: 1,
+        color: colorPalette[(idCounter - 2) % colorPalette.length]
+      });
+    }
+    
+    // 2차 작업 생성
+    for (let i = 0; i < batch2Count; i++) {
+      newJobs.push({
+        id: idCounter++,
+        size: Math.floor(Math.random() * (jobSizeMax - jobSizeMin + 1)) + jobSizeMin,
+        priority: Math.random() * 100 < urgentRate ? 'high' : 'normal',
+        batch: 2,
+        color: colorPalette[(idCounter - 2) % colorPalette.length]
+      });
+    }
+    
+    // 3차 작업 생성
+    for (let i = 0; i < batch3Count; i++) {
+      newJobs.push({
+        id: idCounter++,
+        size: Math.floor(Math.random() * (jobSizeMax - jobSizeMin + 1)) + jobSizeMin,
+        priority: Math.random() * 100 < urgentRate ? 'high' : 'normal',
+        batch: 3,
+        color: colorPalette[(idCounter - 2) % colorPalette.length]
+      });
+    }
+    
+    setJobs(newJobs);
+    resetSimulation();
+  };
+
+  // 엑셀 표준 양식 다운로드
+  const downloadTemplate = () => {
+    const templateData = [
+      { '작업ID': 1, '크기': 3, '긴급여부': 'N', '할당차수': 1 },
+      { '작업ID': 2, '크기': 5, '긴급여부': 'Y', '할당차수': 1 },
+      { '작업ID': 3, '크기': 2, '긴급여부': 'N', '할당차수': 2 },
+    ];
+    
+    const ws = XLSX.utils.json_to_sheet(templateData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '작업목록');
+    
+    // 컬럼 너비 설정
+    ws['!cols'] = [
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 12 }
+    ];
+    
+    XLSX.writeFile(wb, '작업목록_표준양식.xlsx');
+  };
+
+  // 현재 작업 목록 엑셀 다운로드
+  const downloadJobs = () => {
+    if (jobs.length === 0) {
+      alert('다운로드할 작업이 없습니다.');
+      return;
+    }
+    
+    const exportData = jobs.map(job => ({
+      '작업ID': job.id,
+      '크기': job.size,
+      '긴급여부': job.priority === 'high' ? 'Y' : 'N',
+      '할당차수': job.batch
+    }));
+    
+    const ws = XLSX.utils.json_to_sheet(exportData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '작업목록');
+    
+    ws['!cols'] = [
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 12 }
+    ];
+    
+    XLSX.writeFile(wb, '작업목록.xlsx');
+  };
+
+  // 엑셀 파일 업로드
+  const handleFileUpload = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const data = new Uint8Array(event.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const jsonData = XLSX.utils.sheet_to_json(worksheet);
+        
+        if (jsonData.length === 0) {
+          showToast('엑셀 파일에 데이터가 없습니다.', 'error');
+          return;
+        }
+        
+        // 색상 팔레트
+        const colorPalette = ['#60a5fa', '#34d399', '#a78bfa', '#fbbf24', '#f87171'];
+        
+        // 데이터 변환
+        const importedJobs = jsonData.map((row, idx) => ({
+          id: row['작업ID'] || idx + 1,
+          size: parseInt(row['크기']) || 1,
+          priority: (row['긴급여부'] === 'Y' || row['긴급여부'] === 'y') ? 'high' : 'normal',
+          batch: parseInt(row['할당차수']) || 1,
+          color: colorPalette[idx % colorPalette.length]
+        }));
+        
+        // 유효성 검사
+        const invalidJobs = importedJobs.filter(job => 
+          isNaN(job.size) || job.size < 1 || job.size > 10 ||
+          isNaN(job.batch) || job.batch < 1 || job.batch > 3
+        );
+        
+        if (invalidJobs.length > 0) {
+          showToast('유효하지 않은 데이터가 있습니다. 크기: 1~10, 할당차수: 1~3 범위여야 합니다.', 'error');
+          return;
+        }
+        
+        setJobs(importedJobs);
+        
+        // 차수별 작업 수 업데이트
+        const batch1 = importedJobs.filter(j => j.batch === 1).length;
+        const batch2 = importedJobs.filter(j => j.batch === 2).length;
+        const batch3 = importedJobs.filter(j => j.batch === 3).length;
+        setBatch1Count(batch1);
+        setBatch2Count(batch2);
+        setBatch3Count(batch3);
+        
+        resetSimulation();
+        
+        // 성공 메시지
+        const urgentCount = importedJobs.filter(j => j.priority === 'high').length;
+        
+        showToast(
+          `✓ ${importedJobs.length}개 작업 업로드 완료! (긴급: ${urgentCount}개, 1차: ${batch1}개, 2차: ${batch2}개, 3차: ${batch3}개)`,
+          'success'
+        );
+        
+      } catch (error) {
+        console.error('엑셀 파일 읽기 오류:', error);
+        showToast('엑셀 파일을 읽는 중 오류가 발생했습니다.', 'error');
+      }
+    };
+    
+    reader.readAsArrayBuffer(file);
+    e.target.value = ''; // 파일 입력 초기화
+  };
+
+  // 시나리오 프리셋 로드
+  const loadScenario = (scenarioNum) => {
+    setSelectedScenario(scenarioNum); // 시나리오 번호 저장
+    const scenarios = {
+      1: { // Round Robin 유리: 균일한 환경
+        name: "Round Robin 유리",
+        description: "설비 성능 비슷, 작업 크기 균일",
+        jobCount: 20,
+        jobSizeMin: 3,
+        jobSizeMax: 3, // 모두 크기 3
+        urgentRate: 0,
+        equipments: [
+          { id: 1, name: '설비 1', speed: 1.0, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' },
+          { id: 2, name: '설비 2', speed: 1.0, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' },
+          { id: 3, name: '설비 3', speed: 1.0, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' }
+        ]
+      },
+      2: { // 부하분산 유리: 작업 크기 다양
+        name: "부하분산 유리",
+        description: "작업 크기 다양, 설비 속도 차이",
+        jobCount: 20,
+        jobSizeMin: 1,
+        jobSizeMax: 10,
+        urgentRate: 0,
+        equipments: [
+          { id: 1, name: '설비 1', speed: 1.0, minSize: 1, maxSize: 10, excludeSizes: [], excludeSizesInput: '' },
+          { id: 2, name: '설비 2', speed: 0.5, minSize: 1, maxSize: 10, excludeSizes: [], excludeSizesInput: '' },
+          { id: 3, name: '설비 3', speed: 1.5, minSize: 1, maxSize: 10, excludeSizes: [], excludeSizesInput: '' }
+        ]
+      },
+      3: { // 최적화(작은것) 유리: 긴급 작업 많음
+        name: "최적화(작은것) 유리",
+        description: "긴급 작업 많음, 작업 크기 다양",
+        jobCount: 30,
+        jobSizeMin: 1,
+        jobSizeMax: 5,
+        urgentRate: 60,
+        equipments: [
+          { id: 1, name: '설비 1', speed: 1.0, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' },
+          { id: 2, name: '설비 2', speed: 0.8, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' },
+          { id: 3, name: '설비 3', speed: 1.2, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' }
+        ]
+      },
+      4: { // 최적화(큰것) 유리: 큰 작업 많음
+        name: "최적화(큰것) 유리",
+        description: "큰 작업 많음, 병목 방지",
+        jobCount: 20,
+        jobSizeMin: 5,
+        jobSizeMax: 10,
+        urgentRate: 30,
+        equipments: [
+          { id: 1, name: '설비 1', speed: 1.0, minSize: 1, maxSize: 10, excludeSizes: [], excludeSizesInput: '' },
+          { id: 2, name: '설비 2', speed: 0.7, minSize: 1, maxSize: 10, excludeSizes: [], excludeSizesInput: '' },
+          { id: 3, name: '설비 3', speed: 1.3, minSize: 1, maxSize: 10, excludeSizes: [], excludeSizesInput: '' }
+        ]
+      },
+      5: { // 실시간 할당 유리: 설비 특성 명확, 동적 도착
+        name: "실시간 할당 유리",
+        description: "설비 선호범위 명확, 차수별 도착",
+        jobCount: 30,
+        jobSizeMin: 1,
+        jobSizeMax: 5,
+        urgentRate: 40,
+        equipments: [
+          { id: 1, name: '설비 1', speed: 1.0, minSize: 1, maxSize: 5, excludeSizes: [], excludeSizesInput: '' },
+          { id: 2, name: '설비 2', speed: 0.7, minSize: 1, maxSize: 2, excludeSizes: [], excludeSizesInput: '' },
+          { id: 3, name: '설비 3', speed: 1.3, minSize: 4, maxSize: 5, excludeSizes: [], excludeSizesInput: '' }
+        ]
+      }
+    };
+
+    const scenario = scenarios[scenarioNum];
+    if (!scenario) return;
+
+    // 시나리오 1~4: 1차만, 시나리오 5: 차수별 분배
+    if (scenarioNum === 5) {
+      setBatch1Count(20);
+      setBatch2Count(5);
+      setBatch3Count(5);
+    } else {
+      setBatch1Count(scenario.jobCount);
+      setBatch2Count(0);
+      setBatch3Count(0);
+    }
+    
+    setJobSizeMin(scenario.jobSizeMin);
+    setJobSizeMax(scenario.jobSizeMax);
+    setUrgentRate(scenario.urgentRate);
+    setEquipmentConfigs(scenario.equipments);
+    
+    // 즉시 작업 생성
+    setTimeout(() => {
+      const colorPalette = ['#60a5fa', '#34d399', '#a78bfa', '#fbbf24', '#f87171'];
+      const newJobs = Array.from({ length: scenario.jobCount }, (_, i) => ({
+        id: i + 1,
+        size: Math.floor(Math.random() * (scenario.jobSizeMax - scenario.jobSizeMin + 1)) + scenario.jobSizeMin,
+        priority: Math.random() * 100 < scenario.urgentRate ? 'high' : 'normal',
+        batch: scenarioNum === 5 ? (i < 20 ? 1 : i < 25 ? 2 : 3) : 1, // 5번은 차수별 분산
+        color: colorPalette[i % colorPalette.length]
+      }));
+      setJobs(newJobs);
+      resetSimulation();
+    }, 100);
+  };
+
+  useEffect(() => {
+    generateJobs();
+  }, []);
+
+  const resetSimulation = () => {
+    setIsRunning(false);
+    setIsPaused(false);
+    setCurrentTime(0);
+    setArrivedBatches([1]); // 1차만 도착한 상태로 초기화
+    setEquipmentStates1([]);
+    setWaitingQueue1([]);
+    setAllocationLogs1([]);
+    setStats1(null);
+    setEquipmentStates2([]);
+    setWaitingQueue2([]);
+    setAllocationLogs2([]);
+    setStats2(null);
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  };
+
+  const selectJobForEquipment = (equip, waiting) => {
+    if (waiting.length === 0) return null;
+    
+    let preferred = waiting.filter(j => j.size >= equip.minSize && j.size <= equip.maxSize);
+    let candidates = preferred.length > 0 ? preferred : waiting;
+    
+    candidates.sort((a, b) => {
+      if (a.priority === 'high' && b.priority !== 'high') return -1;
+      if (a.priority !== 'high' && b.priority === 'high') return 1;
+      return b.size - a.size;
+    });
+    
+    return {
+      job: candidates[0],
+      isPreferred: preferred.length > 0
+    };
+  };
+
+  const preallocateJobs = (alg) => {
+    const states = equipmentConfigs.map(c => ({ ...c, tasks: [], currentTime: 0 }));
+    const logs = [];
+    let jobList = [...jobs];
+
+    // 도착한 차수만 필터링
+    const availableJobs = jobList.filter(j => arrivedBatches.includes(j.batch));
+    const maxBatch = Math.max(...availableJobs.map(j => j.batch), 1);
+    
+    // 각 차수별로 순차 처리 (도착한 차수만)
+    for (let currentBatch = 1; currentBatch <= maxBatch; currentBatch++) {
+      if (!arrivedBatches.includes(currentBatch)) continue;
+      
+      let batchJobs = availableJobs.filter(j => j.batch === currentBatch);
+      
+      // 정렬 로직
+      if (alg === 'optimize') {
+        // 작은 작업부터
+        batchJobs.sort((a, b) => {
+          if (a.priority === 'high' && b.priority !== 'high') return -1;
+          if (a.priority !== 'high' && b.priority === 'high') return 1;
+          return a.size - b.size;
+        });
+      } else if (alg === 'optimize-large') {
+        // 큰 작업부터
+        batchJobs.sort((a, b) => {
+          if (a.priority === 'high' && b.priority !== 'high') return -1;
+          if (a.priority !== 'high' && b.priority === 'high') return 1;
+          return b.size - a.size;
+        });
+      }
+
+      batchJobs.forEach(job => {
+        let selectedEquip;
+        let allOptions = []; // 모든 설비 옵션 저장
+        
+        if (alg === 'roundrobin') {
+          const minTasks = Math.min(...states.map(s => s.tasks.length));
+          selectedEquip = states.find(s => s.tasks.length === minTasks);
+          allOptions = states.map(s => ({
+            name: s.name,
+            time: s.currentTime.toFixed(2),
+            selected: s === selectedEquip
+          }));
+          
+        } else if (alg === 'loadbalance') {
+          selectedEquip = states.reduce((min, s) => s.currentTime < min.currentTime ? s : min);
+          allOptions = states.map(s => ({
+            name: s.name,
+            time: s.currentTime.toFixed(2),
+            selected: s === selectedEquip
+          }));
+          
+        } else if (alg === 'optimize' || alg === 'optimize-large') {
+          const options = states.map(s => ({
+            equip: s,
+            completeTime: s.currentTime + (job.size / s.speed)
+          }));
+          selectedEquip = options.reduce((best, opt) => 
+            opt.completeTime < best.completeTime ? opt : best
+          ).equip;
+          
+          allOptions = options.map(opt => ({
+            name: opt.equip.name,
+            time: opt.equip.currentTime.toFixed(2),
+          completeTime: opt.completeTime.toFixed(2),
+          selected: opt.equip === selectedEquip
+        }));
+      }
+      
+      const duration = job.size / selectedEquip.speed;
+      selectedEquip.tasks.push({
+        ...job,
+        startTime: selectedEquip.currentTime,
+        endTime: selectedEquip.currentTime + duration
+      });
+      selectedEquip.currentTime += duration;
+      
+      logs.push({
+        time: selectedEquip.currentTime - duration,
+        equipName: selectedEquip.name,
+        job: job,
+        reason: `[${currentBatch}차] ${selectedEquip.name}: ${alg === 'roundrobin' ? '순차 배정' : 
+                alg === 'loadbalance' ? '최소 부하 선택' : 
+                alg === 'optimize' ? '최적 시간 선택' :
+                '설비 선호도 + 짧은 작업 우선'}`,
+        duration: duration,
+        allOptions: allOptions // 모든 설비 정보 추가
+      });
+      });
+    }
+
+    return { states, logs };
+  };
+
+  const calculateStats = (states) => {
+    // 사전할당과 실시간 할당 모두 처리
+    const totalTime = Math.max(...states.map(s => {
+      if (s.currentTime !== undefined) {
+        // 사전할당
+        return s.currentTime;
+      } else if (s.tasks && s.tasks.length > 0) {
+        // 실시간 할당
+        return s.tasks[s.tasks.length - 1].endTime;
+      }
+      return 0;
+    }));
+    
+    const totalWork = states.reduce((sum, s) => {
+      if (s.currentTime !== undefined) {
+        return sum + s.currentTime;
+      } else if (s.tasks && s.tasks.length > 0) {
+        return sum + s.tasks[s.tasks.length - 1].endTime;
+      }
+      return sum;
+    }, 0);
+    
+    const avgUtil = totalTime > 0 ? (totalWork / (totalTime * states.length)) * 100 : 0;
+    
+    const minTime = Math.min(...states.map(s => {
+      if (s.currentTime !== undefined) {
+        return s.currentTime;
+      } else if (s.tasks && s.tasks.length > 0) {
+        return s.tasks[s.tasks.length - 1].endTime;
+      }
+      return 0;
+    }));
+    
+    return {
+      totalTime: totalTime.toFixed(1),
+      avgUtilization: avgUtil.toFixed(1),
+      maxIdle: (totalTime - minTime).toFixed(1)
+    };
+  };
+
+  const initRealtimeSimulation = () => {
+    const initialStates = equipmentConfigs.map(config => ({
+      ...config,
+      tasks: [],
+      isIdle: true
+    }));
+    
+    // 도착한 차수의 작업만 대기열에 추가
+    let waiting = [...jobs].filter(j => arrivedBatches.includes(j.batch));
+    const logs = [];
+    
+    const assignedJobs = [];
+    
+    // 긴급/일반 작업 분리
+    const urgentJobs = waiting.filter(j => j.priority === 'high').sort((a, b) => b.size - a.size);
+    const normalJobs = waiting.filter(j => j.priority !== 'high').sort((a, b) => b.size - a.size);
+    
+    // 1단계: 긴급 작업을 최적 설비에 할당
+    for (const job of urgentJobs) {
+      const idleEquips = initialStates.filter(e => e.isIdle);
+      if (idleEquips.length === 0) break;
+      
+      // 선호범위 내 설비 중 최고속
+      const preferredEquips = idleEquips.filter(e =>
+        job.size >= e.minSize && job.size <= e.maxSize && !e.excludeSizes.includes(job.size)
+      );
+      
+      // 선호범위 내 있으면 최고속, 없으면 제외 크기 아닌 최고속
+      const candidates = preferredEquips.length > 0 ? preferredEquips :
+                        idleEquips.filter(e => !e.excludeSizes.includes(job.size));
+      
+      if (candidates.length === 0) continue;
+      
+      const selectedEquip = candidates.reduce((best, equip) => 
+        equip.speed > best.speed ? equip : best
+      );
+      
+      const isInRange = preferredEquips.length > 0;
+      const duration = job.size / selectedEquip.speed;
+      selectedEquip.tasks.push({ ...job, startTime: 0, endTime: duration });
+      selectedEquip.isIdle = false;
+      assignedJobs.push(job.id);
+      
+      logs.push({
+        time: 0,
+        equipName: selectedEquip.name,
+        job: job,
+        reason: isInRange
+          ? `[${job.batch}차] ${selectedEquip.name}: 긴급작업, 선호범위(${selectedEquip.minSize}~${selectedEquip.maxSize}) 내 최고속 설비 (속도 ${selectedEquip.speed})`
+          : `[${job.batch}차] ${selectedEquip.name}: 긴급작업, 선호범위 외 최고속 설비 (속도 ${selectedEquip.speed})`,
+        duration: duration
+      });
+    }
+    
+    // 2단계: 남은 유휴 설비에 일반 작업 할당 (설비 순회)
+    for (const equip of initialStates) {
+      if (!equip.isIdle) continue;
+      
+      const remainingJobs = normalJobs.filter(j => !assignedJobs.includes(j.id));
+      if (remainingJobs.length === 0) break;
+      
+      // 우선순위: 1)선호범위 2)크기
+      const sortedJobs = [...remainingJobs].sort((a, b) => {
+        const aInRange = a.size >= equip.minSize && a.size <= equip.maxSize && !equip.excludeSizes.includes(a.size);
+        const bInRange = b.size >= equip.minSize && b.size <= equip.maxSize && !equip.excludeSizes.includes(b.size);
+        
+        if (aInRange && !bInRange) return -1;
+        if (!aInRange && bInRange) return 1;
+        
+        return b.size - a.size;
+      });
+      
+      const selectedJob = sortedJobs.find(j => !equip.excludeSizes.includes(j.size));
+      if (!selectedJob) continue;
+      
+      const isInRange = selectedJob.size >= equip.minSize && selectedJob.size <= equip.maxSize;
+      const duration = selectedJob.size / equip.speed;
+      equip.tasks.push({ ...selectedJob, startTime: 0, endTime: duration });
+      equip.isIdle = false;
+      assignedJobs.push(selectedJob.id);
+      
+      logs.push({
+        time: 0,
+        equipName: equip.name,
+        job: selectedJob,
+        reason: isInRange
+          ? `[${selectedJob.batch}차] ${equip.name}: 선호범위(${equip.minSize}~${equip.maxSize}) 내 작업 (속도 ${equip.speed})`
+          : `[${selectedJob.batch}차] ${equip.name}: 선호범위 외 작업 (속도 ${equip.speed})`,
+        duration: duration
+      });
+    }
+    
+    // 할당된 작업 제거
+    waiting = waiting.filter(job => !assignedJobs.includes(job.id));
+    
+    return { states: initialStates, waiting, logs };
+  };
+
+  const startSimulation = () => {
+    if (jobs.length === 0) {
+      alert('먼저 작업을 생성해주세요');
+      return;
+    }
+
+    resetSimulation();
+
+    // 첫번째 알고리즘
+    if (algorithm1 === 'realtime') {
+      const result1 = initRealtimeSimulation();
+      setEquipmentStates1(result1.states);
+      setWaitingQueue1(result1.waiting);
+      setAllocationLogs1(result1.logs);
+    } else {
+      const result1 = preallocateJobs(algorithm1);
+      setEquipmentStates1(result1.states);
+      setAllocationLogs1(result1.logs);
+      setStats1(calculateStats(result1.states));
+    }
+
+    // 비교 모드면 두번째 알고리즘도 실행
+    if (compareMode) {
+      if (algorithm2 === 'realtime') {
+        const result2 = initRealtimeSimulation();
+        setEquipmentStates2(result2.states);
+        setWaitingQueue2(result2.waiting);
+        setAllocationLogs2(result2.logs);
+      } else {
+        const result2 = preallocateJobs(algorithm2);
+        setEquipmentStates2(result2.states);
+        setAllocationLogs2(result2.logs);
+        setStats2(calculateStats(result2.states));
+      }
+    }
+
+    setIsRunning(true);
+  };
+
+  // 차수 도착 처리
+  const arriveBatch = (batchNum) => {
+    if (!isRunning) {
+      alert('시뮬레이션을 먼저 시작해주세요');
+      return;
+    }
+    
+    if (arrivedBatches.includes(batchNum)) {
+      alert(`${batchNum}차 작업은 이미 도착했습니다`);
+      return;
+    }
+    
+    setArrivedBatches([...arrivedBatches, batchNum]);
+    
+    const newJobs = jobs.filter(j => j.batch === batchNum);
+    
+    // 알고리즘1이 실시간이면 대기열에 추가 후 즉시 할당 시도
+    if (algorithm1 === 'realtime') {
+      setWaitingQueue1(prev => {
+        const updatedQueue = [...prev, ...newJobs];
+        
+        // 즉시 유휴 설비에 할당 시도
+        setEquipmentStates1(prevStates => {
+          const newStates = JSON.parse(JSON.stringify(prevStates));
+          const assignedJobIds = [];
+          
+          // 유휴 설비 찾기
+          const idleEquips = newStates.filter(equip => {
+            if (equip.tasks.length === 0) return true;
+            const lastTask = equip.tasks[equip.tasks.length - 1];
+            return lastTask.endTime <= currentTime;
+          });
+          
+          if (idleEquips.length > 0) {
+            // 대기 작업 정렬 (차수 → 긴급 → 큰 작업)
+            const sortedQueue = [...updatedQueue].sort((a, b) => {
+              if (a.batch !== b.batch) return a.batch - b.batch;
+              if (a.priority === 'high' && b.priority !== 'high') return -1;
+              if (a.priority !== 'high' && b.priority === 'high') return 1;
+              return b.size - a.size;
+            });
+            
+            const usedEquipIds = new Set();
+            
+            for (const job of sortedQueue) {
+              const availableEquips = idleEquips.filter(e => !usedEquipIds.has(e.id));
+              if (availableEquips.length === 0) break;
+              
+              // 선호 범위 내 설비
+              const preferredEquips = availableEquips.filter(e =>
+                job.size >= e.minSize && job.size <= e.maxSize && !e.excludeSizes.includes(job.size)
+              );
+              
+              const nonExcludedEquips = availableEquips.filter(e => !e.excludeSizes.includes(job.size));
+              const candidates = preferredEquips.length > 0 ? preferredEquips : nonExcludedEquips;
+              
+              if (candidates.length === 0) continue;
+              
+              const selectedEquip = candidates.reduce((best, equip) =>
+                equip.speed > best.speed ? equip : best
+              );
+              
+              const duration = job.size / selectedEquip.speed;
+              const startTime = selectedEquip.tasks.length > 0 
+                ? selectedEquip.tasks[selectedEquip.tasks.length - 1].endTime 
+                : currentTime;
+              
+              selectedEquip.tasks.push({
+                ...job,
+                startTime: startTime,
+                endTime: startTime + duration
+              });
+              
+              assignedJobIds.push(job.id);
+              usedEquipIds.add(selectedEquip.id);
+              
+              setAllocationLogs1(prevLogs => [...prevLogs, {
+                time: startTime,
+                equipName: selectedEquip.name,
+                job: job,
+                reason: preferredEquips.length > 0
+                  ? `[${job.batch}차 도착] ${selectedEquip.name}: 처리 범위(${selectedEquip.minSize}~${selectedEquip.maxSize}) 내 최고속 설비 (속도 ${selectedEquip.speed})`
+                  : `[${job.batch}차 도착] ${selectedEquip.name}: 처리 범위 외 최고속 유휴 설비 (속도 ${selectedEquip.speed})`,
+                duration: duration
+              }]);
+            }
+          }
+          
+          return newStates;
+        });
+        
+        return updatedQueue;
+      });
+    } else {
+      // 사전할당은 현재 상태에서 추가 할당
+      setEquipmentStates1(prevStates => {
+        const newStates = JSON.parse(JSON.stringify(prevStates));
+        const newLogs = [...allocationLogs1];
+        
+        // 새 차수 작업 정렬
+        let batchJobs = [...newJobs];
+        if (algorithm1 === 'optimize') {
+          batchJobs.sort((a, b) => {
+            if (a.priority === 'high' && b.priority !== 'high') return -1;
+            if (a.priority !== 'high' && b.priority === 'high') return 1;
+            return a.size - b.size;
+          });
+        } else if (algorithm1 === 'optimize-large') {
+          batchJobs.sort((a, b) => {
+            if (a.priority === 'high' && b.priority !== 'high') return -1;
+            if (a.priority !== 'high' && b.priority === 'high') return 1;
+            return b.size - a.size;
+          });
+        }
+        
+        // 현재 상태에서 작업 추가
+        batchJobs.forEach(job => {
+          let selectedEquip;
+          
+          if (algorithm1 === 'roundrobin') {
+            const minTasks = Math.min(...newStates.map(s => s.tasks.length));
+            selectedEquip = newStates.find(s => s.tasks.length === minTasks);
+          } else if (algorithm1 === 'loadbalance') {
+            selectedEquip = newStates.reduce((min, s) => s.currentTime < min.currentTime ? s : min);
+          } else if (algorithm1 === 'optimize' || algorithm1 === 'optimize-large') {
+            const options = newStates.map(s => ({
+              equip: s,
+              completeTime: s.currentTime + (job.size / s.speed)
+            }));
+            selectedEquip = options.reduce((best, opt) => 
+              opt.completeTime < best.completeTime ? opt : best
+            ).equip;
+          }
+          
+          const duration = job.size / selectedEquip.speed;
+          selectedEquip.tasks.push({
+            ...job,
+            startTime: selectedEquip.currentTime,
+            endTime: selectedEquip.currentTime + duration
+          });
+          selectedEquip.currentTime += duration;
+          
+          newLogs.push({
+            time: selectedEquip.currentTime - duration,
+            equipName: selectedEquip.name,
+            job: job,
+            reason: `[${batchNum}차] ${selectedEquip.name}: ${algorithm1 === 'roundrobin' ? '순차 배정' : 
+                    algorithm1 === 'loadbalance' ? '최소 부하 선택' : 
+                    algorithm1 === 'optimize' ? '최적 시간 선택' :
+                    '설비 선호도 + 짧은 작업 우선'}`,
+            duration: duration,
+            allOptions: []
+          });
+        });
+        
+        setAllocationLogs1(newLogs);
+        setStats1(calculateStats(newStates));
+        return newStates;
+      });
+    }
+    
+    // 알고리즘2가 실시간이면 대기열에 추가 후 즉시 할당 시도
+    if (compareMode) {
+      if (algorithm2 === 'realtime') {
+        setWaitingQueue2(prev => {
+          const updatedQueue = [...prev, ...newJobs];
+          
+          // 즉시 유휴 설비에 할당 시도
+          setEquipmentStates2(prevStates => {
+            const newStates = JSON.parse(JSON.stringify(prevStates));
+            const assignedJobIds = [];
+            
+            // 유휴 설비 찾기
+            const idleEquips = newStates.filter(equip => {
+              if (equip.tasks.length === 0) return true;
+              const lastTask = equip.tasks[equip.tasks.length - 1];
+              return lastTask.endTime <= currentTime;
+            });
+            
+            if (idleEquips.length > 0) {
+              // 대기 작업 정렬 (긴급 → 큰 작업) - 실시간은 차수 구분 없음
+              const sortedQueue = [...updatedQueue].sort((a, b) => {
+                if (a.priority === 'high' && b.priority !== 'high') return -1;
+                if (a.priority !== 'high' && b.priority === 'high') return 1;
+                return b.size - a.size;
+              });
+              
+              const usedEquipIds = new Set();
+              
+              for (const job of sortedQueue) {
+                const availableEquips = idleEquips.filter(e => !usedEquipIds.has(e.id));
+                if (availableEquips.length === 0) break;
+                
+                // 선호 범위 내 설비
+                const preferredEquips = availableEquips.filter(e =>
+                  job.size >= e.minSize && job.size <= e.maxSize && !e.excludeSizes.includes(job.size)
+                );
+                
+                const nonExcludedEquips = availableEquips.filter(e => !e.excludeSizes.includes(job.size));
+                const candidates = preferredEquips.length > 0 ? preferredEquips : nonExcludedEquips;
+                
+                if (candidates.length === 0) continue;
+                
+                const selectedEquip = candidates.reduce((best, equip) =>
+                  equip.speed > best.speed ? equip : best
+                );
+                
+                const duration = job.size / selectedEquip.speed;
+                const startTime = selectedEquip.tasks.length > 0 
+                  ? selectedEquip.tasks[selectedEquip.tasks.length - 1].endTime 
+                  : currentTime;
+                
+                selectedEquip.tasks.push({
+                  ...job,
+                  startTime: startTime,
+                  endTime: startTime + duration
+                });
+                
+                assignedJobIds.push(job.id);
+                usedEquipIds.add(selectedEquip.id);
+                
+                setAllocationLogs2(prevLogs => [...prevLogs, {
+                  time: startTime,
+                  equipName: selectedEquip.name,
+                  job: job,
+                  reason: preferredEquips.length > 0
+                    ? `[${job.batch}차 도착] ${selectedEquip.name}: 처리 범위(${selectedEquip.minSize}~${selectedEquip.maxSize}) 내 최고속 설비 (속도 ${selectedEquip.speed})`
+                    : `[${job.batch}차 도착] ${selectedEquip.name}: 처리 범위 외 최고속 유휴 설비 (속도 ${selectedEquip.speed})`,
+                  duration: duration
+                }]);
+              }
+            }
+            
+            return newStates;
+          });
+          
+          return updatedQueue;
+        });
+      } else {
+        // 사전할당은 현재 상태에서 추가 할당
+        setEquipmentStates2(prevStates => {
+          const newStates = JSON.parse(JSON.stringify(prevStates));
+          const newLogs = [...allocationLogs2];
+          
+          // 새 차수 작업 정렬
+          let batchJobs = [...newJobs];
+          if (algorithm2 === 'optimize') {
+            batchJobs.sort((a, b) => {
+              if (a.priority === 'high' && b.priority !== 'high') return -1;
+              if (a.priority !== 'high' && b.priority === 'high') return 1;
+              return a.size - b.size;
+            });
+          } else if (algorithm2 === 'optimize-large') {
+            batchJobs.sort((a, b) => {
+              if (a.priority === 'high' && b.priority !== 'high') return -1;
+              if (a.priority !== 'high' && b.priority === 'high') return 1;
+              return b.size - a.size;
+            });
+          }
+          
+          // 현재 상태에서 작업 추가
+          batchJobs.forEach(job => {
+            let selectedEquip;
+            
+            if (algorithm2 === 'roundrobin') {
+              const minTasks = Math.min(...newStates.map(s => s.tasks.length));
+              selectedEquip = newStates.find(s => s.tasks.length === minTasks);
+            } else if (algorithm2 === 'loadbalance') {
+              selectedEquip = newStates.reduce((min, s) => s.currentTime < min.currentTime ? s : min);
+            } else if (algorithm2 === 'optimize' || algorithm2 === 'optimize-large') {
+              const options = newStates.map(s => ({
+                equip: s,
+                completeTime: s.currentTime + (job.size / s.speed)
+              }));
+              selectedEquip = options.reduce((best, opt) => 
+                opt.completeTime < best.completeTime ? opt : best
+              ).equip;
+            }
+            
+            const duration = job.size / selectedEquip.speed;
+            selectedEquip.tasks.push({
+              ...job,
+              startTime: selectedEquip.currentTime,
+              endTime: selectedEquip.currentTime + duration
+            });
+            selectedEquip.currentTime += duration;
+            
+            newLogs.push({
+              time: selectedEquip.currentTime - duration,
+              equipName: selectedEquip.name,
+              job: job,
+              reason: `[${batchNum}차] ${selectedEquip.name}: ${algorithm2 === 'roundrobin' ? '순차 배정' : 
+                      algorithm2 === 'loadbalance' ? '최소 부하 선택' : 
+                      algorithm2 === 'optimize' ? '최적 시간 선택' :
+                      '설비 선호도 + 짧은 작업 우선'}`,
+              duration: duration,
+              allOptions: []
+            });
+          });
+          
+          setAllocationLogs2(newLogs);
+          setStats2(calculateStats(newStates));
+          return newStates;
+        });
+      }
+    }
+  };
+
+  // 실시간 시뮬레이션 로직
+  useEffect(() => {
+    if (!isRunning || isPaused) return;
+
+    // 알고리즘 1이 실시간인 경우
+    const isRealtime1 = algorithm1 === 'realtime';
+    // 알고리즘 2가 실시간인 경우
+    const isRealtime2 = compareMode && algorithm2 === 'realtime';
+
+    if (!isRealtime1 && !isRealtime2) {
+      // 둘 다 사전할당이면 단순 타이머만
+      intervalRef.current = setInterval(() => {
+        setCurrentTime(prev => {
+          const newTime = prev + 0.1;
+          
+          // 매 틱마다 최신 maxTime 계산 (2차, 3차 추가 대응)
+          const currentMaxTime1 = Math.max(...equipmentStates1.map(s => s.currentTime || 0), 10);
+          const currentMaxTime2 = compareMode ? Math.max(...equipmentStates2.map(s => s.currentTime || 0), 10) : 0;
+          const currentMaxTime = Math.max(currentMaxTime1, currentMaxTime2);
+          
+          // 각 알고리즘별로 통계 계산 (종료 시점 도달 시)
+          if (newTime >= currentMaxTime1 && !stats1) {
+            setStats1(calculateStats(equipmentStates1));
+          }
+          if (compareMode && newTime >= currentMaxTime2 && !stats2) {
+            setStats2(calculateStats(equipmentStates2));
+          }
+          
+          // 둘 다 끝나야 종료
+          if (newTime >= currentMaxTime) {
+            setIsRunning(false);
+            return currentMaxTime;
+          }
+          return newTime;
+        });
+      }, 100 / speed);
+
+      return () => clearInterval(intervalRef.current);
+    }
+
+    // 실시간 할당 처리
+    intervalRef.current = setInterval(() => {
+      setCurrentTime(prev => {
+        const newTime = prev + 0.1;
+
+        // 알고리즘 1 실시간 처리
+        if (isRealtime1) {
+          setEquipmentStates1(prevStates => {
+            const newStates = JSON.parse(JSON.stringify(prevStates));
+
+            setWaitingQueue1(prevWaiting => {
+              let newWaiting = [...prevWaiting];
+
+              // 작업 완료된 유휴 설비 찾기
+              const idleEquips = newStates.filter(equip => {
+                if (equip.tasks.length > 0) {
+                  const lastTask = equip.tasks[equip.tasks.length - 1];
+                  return Math.abs(lastTask.endTime - newTime) < 0.11;
+                }
+                return false;
+              });
+
+              if (idleEquips.length > 0 && newWaiting.length > 0) {
+                // 대기 작업 정렬 (긴급 → 큰 작업) - 실시간은 차수 구분 없음
+                newWaiting.sort((a, b) => {
+                  if (a.priority === 'high' && b.priority !== 'high') return -1;
+                  if (a.priority !== 'high' && b.priority === 'high') return 1;
+                  return b.size - a.size;
+                });
+
+                // 설비별로 최적 작업 찾아 할당
+                const assignedJobIds = [];
+
+                for (const idleEquip of idleEquips) {
+                  const remainingJobs = newWaiting.filter(j => !assignedJobIds.includes(j.id));
+                  if (remainingJobs.length === 0) break;
+
+                  // 우선순위 정렬: 1)긴급 2)선호범위 3)크기
+                  const sortedJobs = [...remainingJobs].sort((a, b) => {
+                    // 1. 긴급 우선
+                    if (a.priority === 'high' && b.priority !== 'high') return -1;
+                    if (a.priority !== 'high' && b.priority === 'high') return 1;
+                    
+                    // 2. 선호범위 체크
+                    const aInRange = a.size >= idleEquip.minSize && a.size <= idleEquip.maxSize && !idleEquip.excludeSizes.includes(a.size);
+                    const bInRange = b.size >= idleEquip.minSize && b.size <= idleEquip.maxSize && !idleEquip.excludeSizes.includes(b.size);
+                    
+                    if (aInRange && !bInRange) return -1;
+                    if (!aInRange && bInRange) return 1;
+                    
+                    // 3. 크기 큰 것 우선
+                    return b.size - a.size;
+                  });
+
+                  // 제외 크기가 아닌 첫 번째 작업 선택
+                  const selectedJob = sortedJobs.find(j => !idleEquip.excludeSizes.includes(j.size));
+                  if (!selectedJob) continue;
+
+                  const isInRange = selectedJob.size >= idleEquip.minSize && selectedJob.size <= idleEquip.maxSize;
+                  const lastTask = idleEquip.tasks[idleEquip.tasks.length - 1];
+                  const duration = selectedJob.size / idleEquip.speed;
+
+                  idleEquip.tasks.push({
+                    ...selectedJob,
+                    startTime: lastTask.endTime,
+                    endTime: lastTask.endTime + duration
+                  });
+
+                  assignedJobIds.push(selectedJob.id);
+
+                  setAllocationLogs1(prev => [...prev, {
+                    time: lastTask.endTime,
+                    equipName: idleEquip.name,
+                    job: selectedJob,
+                    reason: isInRange
+                      ? `[${selectedJob.batch}차] ${idleEquip.name}: 선호범위(${idleEquip.minSize}~${idleEquip.maxSize}) 내 작업 (속도 ${idleEquip.speed})`
+                      : `[${selectedJob.batch}차] ${idleEquip.name}: 선호범위 외 작업 (속도 ${idleEquip.speed})`,
+                    duration: duration
+                  }]);
+                }
+
+                // 할당된 작업 제거
+                newWaiting = newWaiting.filter(job => !assignedJobIds.includes(job.id));
+              }
+
+              if (newWaiting.length === 0) {
+                const maxEnd = Math.max(...newStates.map(s =>
+                  s.tasks.length > 0 ? s.tasks[s.tasks.length - 1].endTime : 0
+                ));
+
+                if (newTime >= maxEnd) {
+                  setStats1(calculateStats(newStates));
+                  // 알고리즘2가 실시간이 아닐 때는 알고리즘2도 끝났는지 확인
+                  if (!isRealtime2 && compareMode) {
+                    const maxTime2 = Math.max(...equipmentStates2.map(s => s.currentTime || 0), 10);
+                    if (newTime >= maxTime2) {
+                      setIsRunning(false);
+                    }
+                  } else if (!isRealtime2 && !compareMode) {
+                    setIsRunning(false);
+                  }
+                }
+              }
+
+              return newWaiting;
+            });
+
+            return newStates;
+          });
+        }
+
+        // 알고리즘 2 실시간 처리
+        if (isRealtime2) {
+          setEquipmentStates2(prevStates => {
+            const newStates = JSON.parse(JSON.stringify(prevStates));
+
+            setWaitingQueue2(prevWaiting => {
+              let newWaiting = [...prevWaiting];
+
+              // 작업 완료된 유휴 설비 찾기
+              const idleEquips = newStates.filter(equip => {
+                if (equip.tasks.length > 0) {
+                  const lastTask = equip.tasks[equip.tasks.length - 1];
+                  return Math.abs(lastTask.endTime - newTime) < 0.11;
+                }
+                return false;
+              });
+
+              if (idleEquips.length > 0 && newWaiting.length > 0) {
+                // 대기 작업 정렬 (긴급 → 큰 작업) - 실시간은 차수 구분 없음
+                newWaiting.sort((a, b) => {
+                  if (a.priority === 'high' && b.priority !== 'high') return -1;
+                  if (a.priority !== 'high' && b.priority === 'high') return 1;
+                  return b.size - a.size;
+                });
+
+                // 설비별로 최적 작업 찾아 할당
+                const assignedJobIds = [];
+
+                for (const idleEquip of idleEquips) {
+                  const remainingJobs = newWaiting.filter(j => !assignedJobIds.includes(j.id));
+                  if (remainingJobs.length === 0) break;
+
+                  // 우선순위 정렬: 1)긴급 2)선호범위 3)크기
+                  const sortedJobs = [...remainingJobs].sort((a, b) => {
+                    // 1. 긴급 우선
+                    if (a.priority === 'high' && b.priority !== 'high') return -1;
+                    if (a.priority !== 'high' && b.priority === 'high') return 1;
+                    
+                    // 2. 선호범위 체크
+                    const aInRange = a.size >= idleEquip.minSize && a.size <= idleEquip.maxSize && !idleEquip.excludeSizes.includes(a.size);
+                    const bInRange = b.size >= idleEquip.minSize && b.size <= idleEquip.maxSize && !idleEquip.excludeSizes.includes(b.size);
+                    
+                    if (aInRange && !bInRange) return -1;
+                    if (!aInRange && bInRange) return 1;
+                    
+                    // 3. 크기 큰 것 우선
+                    return b.size - a.size;
+                  });
+
+                  // 제외 크기가 아닌 첫 번째 작업 선택
+                  const selectedJob = sortedJobs.find(j => !idleEquip.excludeSizes.includes(j.size));
+                  if (!selectedJob) continue;
+
+                  const isInRange = selectedJob.size >= idleEquip.minSize && selectedJob.size <= idleEquip.maxSize;
+                  const lastTask = idleEquip.tasks[idleEquip.tasks.length - 1];
+                  const duration = selectedJob.size / idleEquip.speed;
+
+                  idleEquip.tasks.push({
+                    ...selectedJob,
+                    startTime: lastTask.endTime,
+                    endTime: lastTask.endTime + duration
+                  });
+
+                  assignedJobIds.push(selectedJob.id);
+
+                  setAllocationLogs2(prev => [...prev, {
+                    time: lastTask.endTime,
+                    equipName: idleEquip.name,
+                    job: selectedJob,
+                    reason: isInRange
+                      ? `[${selectedJob.batch}차] ${idleEquip.name}: 선호범위(${idleEquip.minSize}~${idleEquip.maxSize}) 내 작업 (속도 ${idleEquip.speed})`
+                      : `[${selectedJob.batch}차] ${idleEquip.name}: 선호범위 외 작업 (속도 ${idleEquip.speed})`,
+                    duration: duration
+                  }]);
+                }
+
+                // 할당된 작업 제거
+                newWaiting = newWaiting.filter(job => !assignedJobIds.includes(job.id));
+              }
+
+              if (newWaiting.length === 0) {
+                const maxEnd = Math.max(...newStates.map(s =>
+                  s.tasks.length > 0 ? s.tasks[s.tasks.length - 1].endTime : 0
+                ));
+
+                if (newTime >= maxEnd) {
+                  setStats2(calculateStats(newStates));
+                  // 알고리즘1이 실시간이 아닐 때는 알고리즘1도 끝났는지 확인
+                  if (!isRealtime1) {
+                    const maxTime1 = Math.max(...equipmentStates1.map(s => s.currentTime || 0), 10);
+                    if (newTime >= maxTime1) {
+                      setIsRunning(false);
+                    }
+                  }
+                }
+              }
+
+              return newWaiting;
+            });
+
+            return newStates;
+          });
+        }
+
+        return newTime;
+      });
+    }, 100 / speed);
+
+    return () => clearInterval(intervalRef.current);
+  }, [isRunning, isPaused, speed, algorithm1, algorithm2, compareMode, equipmentStates1, equipmentStates2]);
+
+  const maxTime1 = equipmentStates1.length > 0 ? 
+    Math.max(...equipmentStates1.map(s => 
+      s.currentTime !== undefined ? s.currentTime : (s.tasks.length > 0 ? s.tasks[s.tasks.length - 1].endTime : 0)
+    ), 10) : 10;
+  
+  const maxTime2 = equipmentStates2.length > 0 ?
+    Math.max(...equipmentStates2.map(s => 
+      s.currentTime !== undefined ? s.currentTime : (s.tasks.length > 0 ? s.tasks[s.tasks.length - 1].endTime : 0)
+    ), 10) : 10;
+
+  const renderTimeline = (equipmentStates, maxTime, algName, stats) => {
+    // 현재 시간 기준 완료된 작업 수 계산
+    const completedJobs = equipmentStates.reduce((count, equip) => {
+      return count + equip.tasks.filter(task => currentTime >= task.endTime).length;
+    }, 0);
+    
+    const totalJobs = equipmentStates.reduce((count, equip) => {
+      return count + equip.tasks.length;
+    }, 0);
+    
+    // 진행 중인 작업 수
+    const inProgressJobs = equipmentStates.reduce((count, equip) => {
+      return count + equip.tasks.filter(task => 
+        currentTime >= task.startTime && currentTime < task.endTime
+      ).length;
+    }, 0);
+    
+    return (
+      <div className="p-5 rounded-lg shadow mb-5" style={{ backgroundColor: '#2d2d2d' }}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-base font-semibold text-gray-200">타임라인 - {algorithmOptions.find(opt => opt.value === algName)?.label}</h3>
+          
+          {/* 통합 통계 */}
+          <div className="flex items-center gap-4">
+            {/* 실시간 진행 상황 */}
+            <div className="flex items-center gap-3 text-xs px-3 py-1.5 rounded" style={{ backgroundColor: '#1a1a1a' }}>
+              <div className="flex items-center gap-1.5">
+                <span className="text-gray-400">완료:</span>
+                <span className="font-bold text-green-400 text-base">{completedJobs}</span>
+                <span className="text-gray-500">/ {totalJobs}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-gray-400">진행:</span>
+                <span className="font-bold text-blue-400 text-base">{inProgressJobs}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-gray-400">대기:</span>
+                <span className="font-bold text-orange-400 text-base">{totalJobs - completedJobs - inProgressJobs}</span>
+              </div>
+            </div>
+            
+            {/* 최종 통계 (완료 후에만 표시) */}
+            {!isRunning && stats && (
+              <div className="flex items-center gap-2 text-xs px-3 py-1.5 rounded" style={{ backgroundColor: '#1a1a1a' }}>
+                <div className="flex items-center gap-1">
+                  <span className="text-gray-400">완료시간:</span>
+                  <span className="font-bold text-base" style={{ color: 'rgb(167, 43, 42)' }}>{stats.totalTime}초</span>
+                </div>
+                <div className="w-px h-4 bg-gray-600"></div>
+                <div className="flex items-center gap-1">
+                  <span className="text-gray-400">가동률:</span>
+                  <span className="font-bold text-green-400 text-base">{stats.avgUtilization}%</span>
+                </div>
+                <div className="w-px h-4 bg-gray-600"></div>
+                <div className="flex items-center gap-1">
+                  <span className="text-gray-400">유휴:</span>
+                  <span className="font-bold text-orange-400 text-base">{stats.maxIdle}초</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        
+        <div className="space-y-3">
+        {equipmentStates.map(equip => (
+          <div key={equip.id}>
+            <div className="text-xs font-medium mb-1 text-gray-300">{equip.name}</div>
+            <div className="relative h-10 rounded" style={{ backgroundColor: '#1a1a1a' }}>
+              {equip.tasks.map((task, idx) => {
+                const left = (task.startTime / maxTime) * 100;
+                const width = ((task.endTime - task.startTime) / maxTime) * 100;
+                const isActive = currentTime >= task.startTime && currentTime <= task.endTime;
+                const isUrgent = task.priority === 'high';
+                
+                return (
+                  <div key={idx}
+                    className={`absolute h-full flex flex-col items-center justify-center text-xs text-white font-semibold transition-opacity ${
+                      isActive ? 'opacity-100' : 'opacity-60'
+                    }`}
+                    style={{ 
+                      left: `${left}%`, 
+                      width: `${width}%`, 
+                      backgroundColor: task.color,
+                      boxSizing: 'border-box'
+                    }}
+                    title={`작업 ${task.id} (크기: ${task.size}, ${task.batch}차, ${isUrgent ? '긴급' : '일반'})`}>
+                    {isUrgent && (
+                      <div className="absolute -top-1 -left-1 w-4 h-4 bg-red-600 rounded-full flex items-center justify-center text-white text-[10px] font-bold border-2 border-white">
+                        !
+                      </div>
+                    )}
+                    <div>{task.id}</div>
+                    <div className="text-[9px] opacity-90">{task.batch}차</div>
+                  </div>
+                );
+              })}
+              {isRunning && (
+                <div className="absolute top-0 h-full w-0.5 bg-red-500"
+                  style={{ left: `${(currentTime / maxTime) * 100}%` }} />
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 text-xs text-gray-400">
+        시간: {currentTime.toFixed(1)} / {maxTime.toFixed(1)}초
+      </div>
+    </div>
+    );
+  };
+
+  const renderStats = (stats, algName) => stats && (
+    <div className="p-4 rounded-lg shadow mb-4" style={{ backgroundColor: '#3a3a3a' }}>
+      <h3 className="text-sm font-semibold mb-3 text-gray-200">통계 - {algorithmOptions.find(opt => opt.value === algName)?.label}</h3>
+      <div className="grid grid-cols-3 gap-3">
+        <div className="text-center p-3 rounded" style={{ backgroundColor: '#4a4a4a' }}>
+          <div className="text-xl font-bold" style={{ color: 'rgb(167, 43, 42)' }}>{stats.totalTime}초</div>
+          <div className="text-xs text-gray-400">완료 시간</div>
+        </div>
+        <div className="text-center p-3 rounded" style={{ backgroundColor: '#4a4a4a' }}>
+          <div className="text-xl font-bold text-green-400">{stats.avgUtilization}%</div>
+          <div className="text-xs text-gray-400">평균 가동률</div>
+        </div>
+        <div className="text-center p-3 rounded" style={{ backgroundColor: '#4a4a4a' }}>
+          <div className="text-xl font-bold text-orange-400">{stats.maxIdle}초</div>
+          <div className="text-xs text-gray-400">최대 유휴</div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // 설비별 할당 작업 상세 테이블
+  const renderEquipmentDetails = (equipmentStates, algName) => {
+    if (!equipmentStates || equipmentStates.length === 0) return null;
+    
+    // 모든 작업이 완료되었는지 확인
+    const allCompleted = equipmentStates.every(equip => 
+      equip.tasks.length === 0 || equip.tasks.every(task => currentTime >= task.endTime)
+    );
+    
+    if (!allCompleted && isRunning) return null; // 진행 중에는 표시 안 함
+    
+    return (
+      <div className="bg-white p-6 rounded-lg shadow mb-6">
+        <h2 className="text-lg font-semibold mb-4">설비별 할당 작업 - {algorithmOptions.find(opt => opt.value === algName)?.label}</h2>
+        <div className="grid grid-cols-1 gap-4">
+          {equipmentStates.map(equip => {
+            const urgentCount = equip.tasks.filter(t => t.priority === 'high').length;
+            const totalSize = equip.tasks.reduce((sum, t) => sum + t.size, 0);
+            const avgSize = equip.tasks.length > 0 ? (totalSize / equip.tasks.length).toFixed(1) : 0;
+            
+            return (
+              <div key={equip.id} className="border rounded-lg overflow-hidden">
+                <div className="bg-gray-50 px-4 py-2 border-b flex items-center justify-between">
+                  <div className="font-semibold">{equip.name}</div>
+                  <div className="text-sm text-gray-600 flex gap-4">
+                    <span>작업 수: <span className="font-bold text-blue-600">{equip.tasks.length}</span></span>
+                    <span>긴급: <span className="font-bold text-red-600">{urgentCount}</span></span>
+                    <span>평균 크기: <span className="font-bold text-green-600">{avgSize}</span></span>
+                  </div>
+                </div>
+                <div className="overflow-x-auto max-h-48 overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-gray-100 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left">순서</th>
+                        <th className="px-3 py-2 text-left">작업 ID</th>
+                        <th className="px-3 py-2 text-left">차수</th>
+                        <th className="px-3 py-2 text-left">크기</th>
+                        <th className="px-3 py-2 text-left">우선순위</th>
+                        <th className="px-3 py-2 text-left">시작 시간</th>
+                        <th className="px-3 py-2 text-left">종료 시간</th>
+                        <th className="px-3 py-2 text-left">처리 시간</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {equip.tasks.map((task, idx) => (
+                        <tr key={idx} className="border-b hover:bg-gray-50">
+                          <td className="px-3 py-2 text-center text-gray-500">{idx + 1}</td>
+                          <td className="px-3 py-2 font-medium">
+                            <div className="flex items-center gap-2">
+                              <div 
+                                className="w-3 h-3 rounded" 
+                                style={{ backgroundColor: task.color }}
+                              />
+                              작업 {task.id}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className={`px-2 py-1 text-xs rounded ${
+                              task.batch === 1 ? 'bg-blue-100 text-blue-700' : 
+                              task.batch === 2 ? 'bg-green-100 text-green-700' : 
+                              'bg-purple-100 text-purple-700'
+                            }`}>
+                              {task.batch}차
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-center font-medium">{task.size}</td>
+                          <td className="px-3 py-2">
+                            <span className={`px-2 py-1 text-xs rounded font-medium ${
+                              task.priority === 'high' 
+                                ? 'bg-red-100 text-red-700' 
+                                : 'bg-gray-100 text-gray-600'
+                            }`}>
+                              {task.priority === 'high' ? '긴급' : '일반'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right">{task.startTime.toFixed(1)}초</td>
+                          <td className="px-3 py-2 text-right">{task.endTime.toFixed(1)}초</td>
+                          <td className="px-3 py-2 text-right text-blue-600 font-medium">
+                            {(task.endTime - task.startTime).toFixed(1)}초
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {/* 토스트 알림 */}
+      {toast.show && (
+        <div className="fixed bottom-6 right-6 z-50 animate-slide-in">
+          <div className={`px-6 py-4 rounded-lg shadow-lg flex items-center gap-3 min-w-[300px] ${
+            toast.type === 'success' 
+              ? 'text-white' 
+              : 'bg-red-100 text-red-800 border-2 border-red-300'
+          }`}
+          style={toast.type === 'success' ? { backgroundColor: 'rgb(167, 43, 42)' } : {}}>
+            <div className="flex-shrink-0">
+              {toast.type === 'success' ? (
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
+                </svg>
+              ) : (
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              )}
+            </div>
+            <div className="flex-1 text-sm font-medium">
+              {toast.message}
+            </div>
+            <button 
+              onClick={() => setToast({ show: false, message: '', type: 'success' })}
+              className="flex-shrink-0 ml-2 hover:opacity-70">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      )}
+      
+      <style>{`
+        /* LG스마트체 웹폰트 */
+        @font-face {
+          font-family: 'LG Smart';
+          src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_20-10@1.0/LG-Smart-UI-Regular.woff') format('woff');
+          font-weight: 400;
+          font-style: normal;
+        }
+        
+        @font-face {
+          font-family: 'LG Smart';
+          src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_20-10@1.0/LG-Smart-UI-SemiBold.woff') format('woff');
+          font-weight: 600;
+          font-style: normal;
+        }
+        
+        /* 전역 폰트 적용 */
+        * {
+          font-family: 'LG Smart', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        
+        /* 볼드체 매핑 */
+        strong, b, .font-bold, .font-semibold, th {
+          font-weight: 600;
+        }
+
+        /* LX 판토스 공식 색상 */
+        :root {
+          --lx-red: rgb(167, 43, 42);
+          --lx-red-hover: rgb(147, 33, 32);
+          --lx-red-light: rgb(255, 235, 235);
+          --lx-gray: rgb(116, 102, 97);
+        }
+
+        /* 토스트 애니메이션 */
+        @keyframes slide-in {
+          from {
+            transform: translateX(100%);
+            opacity: 0;
+          }
+          to {
+            transform: translateX(0);
+            opacity: 1;
+          }
+        }
+        
+        .animate-slide-in {
+          animation: slide-in 0.3s ease-out;
+        }
+
+        /* 입력 필드 통일 스타일 */
+        input[type="text"],
+        input[type="number"],
+        select {
+          transition: all 0.2s ease;
+        }
+        
+        input[type="text"]:focus,
+        input[type="number"]:focus,
+        select:focus {
+          outline: none;
+          border-color: var(--lx-red);
+          box-shadow: 0 0 0 3px rgba(167, 43, 42, 0.1);
+          background-color: var(--lx-red-light);
+        }
+        
+        input[type="text"]:disabled,
+        input[type="number"]:disabled,
+        select:disabled {
+          background-color: #f3f4f6;
+          cursor: not-allowed;
+          opacity: 0.6;
+        }
+        
+        /* 범위 슬라이더 스타일 */
+        input[type="range"]:focus {
+          outline: none;
+        }
+        
+        input[type="range"]::-webkit-slider-thumb {
+          transition: all 0.2s ease;
+        }
+        
+        input[type="range"]:focus::-webkit-slider-thumb {
+          box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.2);
+        }
+        
+        /* 버튼 호버 효과 강화 */
+        button:not(:disabled):hover {
+          transform: translateY(-1px);
+          box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        
+        button:not(:disabled):active {
+          transform: translateY(0);
+        }
+      `}</style>
+      <div className="w-full h-screen flex flex-col bg-gray-50">
+        {/* 헤더 - LX 판토스 공식 색상 */}
+        <div className="shadow-lg px-6 py-4 border-b" style={{ backgroundColor: 'rgb(167, 43, 42)', borderColor: 'rgb(116, 102, 97)' }}>
+          <h1 className="text-2xl font-bold text-white">작업 할당 시뮬레이터</h1>
+          <p className="text-sm mt-1 opacity-90 text-white">Task Allocation Simulator</p>
+        </div>
+
+        {/* 메인 컨텐츠: 좌우 분할 */}
+        <div className="flex-1 flex overflow-hidden">
+          {/* 왼쪽: 입력 및 설정 영역 */}
+          <div className="overflow-y-auto p-6 space-y-6" style={{ backgroundColor: '#e8e8e8', width: `${leftWidth}%` }}>
+      
+        <div className="bg-white p-6 rounded-lg shadow">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold">알고리즘 선택</h2>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowComparison(!showComparison)}
+                className="px-2 py-1 text-xs rounded transition-colors"
+                style={{ backgroundColor: 'rgb(255, 235, 235)', color: 'rgb(167, 43, 42)' }}
+                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'rgb(255, 220, 220)'}
+                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'rgb(255, 235, 235)'}
+              >
+                {showComparison ? '▲ 요약 숨기기' : '▼ 요약 보기'}
+              </button>
+              <label className="flex items-center space-x-2">
+                <input 
+                  type="checkbox" 
+                  checked={compareMode}
+                  onChange={(e) => setCompareMode(e.target.checked)}
+                  disabled={isRunning}
+                  className="w-4 h-4"
+                />
+                <span className="text-sm font-medium">비교 모드</span>
+              </label>
+            </div>
+          </div>
+
+          <div className={compareMode ? "grid grid-cols-2 gap-3" : ""}>
+            <div>
+              <label className="block text-sm font-medium mb-2">
+                {compareMode ? '알고리즘 1' : '알고리즘'}
+              </label>
+              <select
+                value={algorithm1}
+                onChange={(e) => setAlgorithm1(e.target.value)}
+                disabled={isRunning}
+                className="w-full p-2 border rounded"
+              >
+                {algorithmOptions.map(opt => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+
+            {compareMode && (
+              <div>
+                <label className="block text-sm font-medium mb-2">알고리즘 2</label>
+                <select
+                  value={algorithm2}
+                  onChange={(e) => setAlgorithm2(e.target.value)}
+                  disabled={isRunning}
+                  className="w-full p-2 border rounded"
+                >
+                  {algorithmOptions.map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* 알고리즘 비교 표 */}
+          {showComparison && (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="bg-gray-100">
+                    <th className="border border-gray-300 px-4 py-2 text-left font-semibold">항목</th>
+                    <th className="border border-gray-300 px-4 py-2 text-center font-semibold">Round Robin</th>
+                    <th className="border border-gray-300 px-4 py-2 text-center font-semibold">부하분산</th>
+                    <th className="border border-gray-300 px-4 py-2 text-center font-semibold">최적화<br/>(작은 작업)</th>
+                    <th className="border border-gray-300 px-4 py-2 text-center font-semibold">최적화<br/>(큰 작업)</th>
+                    <th className="border border-gray-300 px-4 py-2 text-center font-semibold">실시간 할당</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="border border-gray-300 px-4 py-2 font-medium bg-gray-50">긴급</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">X</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">X</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center text-green-600 font-semibold">O</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center text-green-600 font-semibold">O</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center text-green-600 font-semibold">O</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-gray-300 px-4 py-2 font-medium bg-gray-50">작업순서</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">SEQ</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">SEQ</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">작은것부터</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">큰것부터</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">큰것부터</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-gray-300 px-4 py-2 font-medium bg-gray-50">부하고려</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">작업개수</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">누적시간</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">예상완료시간</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">예상완료시간</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">유휴설비</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-gray-300 px-4 py-2 font-medium bg-gray-50">설비선택</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">번호순</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">번호순</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">번호순</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">번호순</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">선호범위→효율</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-gray-300 px-4 py-2 font-medium bg-gray-50">효율고려</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">X</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center">X</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center text-blue-600">예상시간에포함</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center text-blue-600">예상시간에포함</td>
+                    <td className="border border-gray-300 px-4 py-2 text-center text-green-600 font-semibold">O</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+      {/* 시나리오 프리셋 */}
+      <div className="p-4 rounded-lg shadow mb-6 border-2" style={{ backgroundColor: 'rgb(255, 245, 245)', borderColor: 'rgb(167, 43, 42, 0.3)' }}>
+        <h2 className="text-base font-semibold mb-3" style={{ color: 'rgb(167, 43, 42)' }}>📋 시나리오 프리셋</h2>
+        <div className="grid grid-cols-5 gap-2 mb-3">
+          <button 
+            onClick={() => loadScenario(1)} 
+            disabled={isRunning}
+            className="px-2 py-2 bg-white border-2 border-blue-300 text-blue-700 rounded hover:bg-blue-50 hover:border-blue-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-center">
+            <div className="font-bold text-sm">시나리오 1</div>
+            <div className="text-xs text-gray-600">Round Robin</div>
+          </button>
+          <button 
+            onClick={() => loadScenario(2)} 
+            disabled={isRunning}
+            className="px-2 py-2 bg-white border-2 border-green-300 text-green-700 rounded hover:bg-green-50 hover:border-green-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-center">
+            <div className="font-bold text-sm">시나리오 2</div>
+            <div className="text-xs text-gray-600">부하분산</div>
+          </button>
+          <button 
+            onClick={() => loadScenario(3)} 
+            disabled={isRunning}
+            className="px-2 py-2 bg-white border-2 border-purple-300 text-purple-700 rounded hover:bg-purple-50 hover:border-purple-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-center">
+            <div className="font-bold text-sm">시나리오 3</div>
+            <div className="text-xs text-gray-600">최적화(작은것)</div>
+          </button>
+          <button 
+            onClick={() => loadScenario(4)} 
+            disabled={isRunning}
+            className="px-2 py-2 bg-white border-2 border-orange-300 text-orange-700 rounded hover:bg-orange-50 hover:border-orange-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-center">
+            <div className="font-bold text-sm">시나리오 4</div>
+            <div className="text-xs text-gray-600">최적화(큰것)</div>
+          </button>
+          <button 
+            onClick={() => loadScenario(5)} 
+            disabled={isRunning}
+            className="px-2 py-2 bg-white border-2 border-pink-300 text-pink-700 rounded hover:bg-pink-50 hover:border-pink-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-center">
+            <div className="font-bold text-sm">시나리오 5</div>
+            <div className="text-xs text-gray-600">실시간 할당</div>
+          </button>
+        </div>
+        
+        {/* 시나리오 상세 정보 - 로드 후 잠시 표시 */}
+        {jobs.length > 0 && (
+          <div className="text-sm text-gray-700 bg-white p-3 rounded border border-gray-200">
+            <div className="grid grid-cols-2 gap-4">
+              {/* 좌측: 작업 설정 */}
+              <div>
+                <div className="font-semibold mb-2" style={{ color: 'rgb(167, 43, 42)' }}>작업 설정</div>
+                <div className="space-y-1.5 text-xs">
+                  <div>• 작업 수: <span className="font-semibold">{jobs.length}개</span></div>
+                  <div>• 긴급 작업: <span className="font-semibold">{jobs.filter(j => j.priority === 'high').length}개</span></div>
+                  <div>• 작업 크기 범위: <span className="font-semibold">{Math.min(...jobs.map(j => j.size))} ~ {Math.max(...jobs.map(j => j.size))}</span></div>
+                  <div>• 차수별 분배: 
+                    <span className="font-semibold ml-1">
+                      1차 {jobs.filter(j => j.batch === 1).length}개
+                      {jobs.filter(j => j.batch === 2).length > 0 && `, 2차 ${jobs.filter(j => j.batch === 2).length}개`}
+                      {jobs.filter(j => j.batch === 3).length > 0 && `, 3차 ${jobs.filter(j => j.batch === 3).length}개`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              
+              {/* 우측: 설비 설정 */}
+              <div className="border-l border-gray-200 pl-4">
+                <div className="font-semibold mb-2" style={{ color: 'rgb(167, 43, 42)' }}>설비 설정</div>
+                <div className="space-y-1.5 text-xs">
+                  {equipmentConfigs.map(eq => (
+                    <div key={eq.id}>
+                      • {eq.name}: 속도 <span className="font-semibold">{eq.speed}</span>, 
+                      범위 <span className="font-semibold">{eq.minSize}~{eq.maxSize}</span>
+                      {eq.excludeSizes.length > 0 && ` (제외: ${eq.excludeSizes.join(',')})`}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+        <div className="bg-white p-6 rounded-lg shadow">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold">작업 생성</h2>
+            <button onClick={() => generateJobs()} disabled={isRunning}
+              className="px-3 py-1.5 text-white text-sm rounded disabled:bg-gray-300 font-medium"
+              style={{ backgroundColor: isRunning ? '' : 'rgb(167, 43, 42)' }}
+              onMouseEnter={(e) => !isRunning && (e.currentTarget.style.backgroundColor = 'rgb(147, 33, 32)')}
+              onMouseLeave={(e) => !isRunning && (e.currentTarget.style.backgroundColor = 'rgb(167, 43, 42)')}>
+              랜덤 생성
+            </button>
+          </div>
+          <div className="space-y-3">
+            {/* 작업 파라미터 섹션 */}
+            <div className="grid grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">1차 작업 수</label>
+                <input type="number" min="0" max="50" value={batch1Count}
+                  onChange={(e) => setBatch1Count(parseInt(e.target.value) || 0)} 
+                  disabled={isRunning} 
+                  className="w-full px-2 py-1 border rounded text-center" />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">2차 작업 수</label>
+                <input type="number" min="0" max="50" value={batch2Count}
+                  onChange={(e) => setBatch2Count(parseInt(e.target.value) || 0)} 
+                  disabled={isRunning} 
+                  className="w-full px-2 py-1 border rounded text-center" />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">3차 작업 수</label>
+                <input type="number" min="0" max="50" value={batch3Count}
+                  onChange={(e) => setBatch3Count(parseInt(e.target.value) || 0)} 
+                  disabled={isRunning} 
+                  className="w-full px-2 py-1 border rounded text-center" />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">긴급 비율(%)</label>
+                <input type="number" min="0" max="100" step="10" value={urgentRate}
+                  onChange={(e) => setUrgentRate(parseInt(e.target.value) || 0)} 
+                  disabled={isRunning} 
+                  className="w-full px-2 py-1 border rounded text-center" />
+              </div>
+            </div>
+            
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">크기 범위</label>
+                <div className="flex gap-1 items-center">
+                  <input type="number" min="1" max="10" value={jobSizeMin}
+                    onChange={(e) => setJobSizeMin(Math.min(parseInt(e.target.value) || 1, jobSizeMax))}
+                    disabled={isRunning} className="w-full px-2 py-1 border rounded text-center" />
+                  <span className="text-xs">~</span>
+                  <input type="number" min="1" max="10" value={jobSizeMax}
+                    onChange={(e) => setJobSizeMax(Math.max(parseInt(e.target.value) || 1, jobSizeMin))}
+                    disabled={isRunning} className="w-full px-2 py-1 border rounded text-center" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">총 작업 수</label>
+                <div className="px-2 py-1 border rounded text-center bg-gray-50 text-gray-700 font-medium">
+                  {batch1Count + batch2Count + batch3Count}개
+                </div>
+              </div>
+            </div>
+
+            {/* 엑셀 업로드/다운로드 */}
+            <div className="pt-2 border-t border-gray-200">
+              <label className="block text-xs text-gray-600 mb-2">엑셀 파일 관리</label>
+              <div className="flex gap-2">
+                <button 
+                  onClick={downloadTemplate}
+                  disabled={isRunning}
+                  className="flex-1 px-2 py-1.5 bg-gray-100 text-gray-700 text-xs rounded hover:bg-gray-200 disabled:bg-gray-300 flex items-center justify-center gap-1">
+                  <Download size={14} />
+                  <span>양식</span>
+                </button>
+                <button 
+                  onClick={downloadJobs}
+                  disabled={isRunning || jobs.length === 0}
+                  className="flex-1 px-2 py-1.5 bg-gray-100 text-gray-700 text-xs rounded hover:bg-gray-200 disabled:bg-gray-300 flex items-center justify-center gap-1">
+                  <Download size={14} />
+                  <span>다운로드</span>
+                </button>
+                <input 
+                  type="file" 
+                  accept=".xlsx,.xls"
+                  onChange={handleFileUpload}
+                  disabled={isRunning}
+                  id="excelUpload"
+                  className="hidden"
+                />
+                <label 
+                  htmlFor="excelUpload"
+                  className={`flex-1 px-2 py-1.5 text-xs rounded flex items-center justify-center gap-1 cursor-pointer ${isRunning ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  style={{ backgroundColor: 'rgb(255, 235, 235)', color: 'rgb(167, 43, 42)' }}
+                  onMouseEnter={(e) => !isRunning && (e.currentTarget.style.backgroundColor = 'rgb(255, 220, 220)')}
+                  onMouseLeave={(e) => !isRunning && (e.currentTarget.style.backgroundColor = 'rgb(255, 235, 235)')}>
+                  <Upload size={14} />
+                  <span>업로드</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      <div className="bg-white p-6 rounded-lg shadow mb-6">
+        <h2 className="text-lg font-semibold mb-4">설비 설정</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-100">
+              <tr>
+                <th className="px-3 py-2 text-left">설비 이름</th>
+                <th className="px-3 py-2 text-center">처리 속도</th>
+                <th className="px-3 py-2 text-center">선호 작업 크기</th>
+                <th className="px-3 py-2 text-left">제외 크기</th>
+              </tr>
+            </thead>
+            <tbody>
+              {equipmentConfigs.map((config, idx) => (
+                <tr key={config.id} className="border-b">
+                  <td className="px-3 py-2">
+                    <input 
+                      type="text" 
+                      value={config.name}
+                      onChange={(e) => {
+                        const newConfigs = [...equipmentConfigs];
+                        newConfigs[idx].name = e.target.value;
+                        setEquipmentConfigs(newConfigs);
+                      }}
+                      disabled={isRunning}
+                      className="w-full px-2 py-1 border rounded"
+                      placeholder="설비 이름"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <input 
+                      type="number" 
+                      min="0.1" 
+                      max="3" 
+                      step="0.1" 
+                      value={config.speed}
+                      onChange={(e) => {
+                        const newConfigs = [...equipmentConfigs];
+                        newConfigs[idx].speed = parseFloat(e.target.value) || 0.1;
+                        setEquipmentConfigs(newConfigs);
+                      }}
+                      disabled={isRunning}
+                      className="w-20 px-2 py-1 border rounded text-center"
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center justify-center gap-2">
+                      <input 
+                        type="number" 
+                        min="1" 
+                        max="10" 
+                        value={config.minSize}
+                        onChange={(e) => {
+                          const newConfigs = [...equipmentConfigs];
+                          newConfigs[idx].minSize = Math.min(parseInt(e.target.value) || 1, config.maxSize);
+                          setEquipmentConfigs(newConfigs);
+                        }}
+                        disabled={isRunning}
+                        className="w-16 px-2 py-1 border rounded text-center"
+                      />
+                      <span>~</span>
+                      <input 
+                        type="number" 
+                        min="1" 
+                        max="10" 
+                        value={config.maxSize}
+                        onChange={(e) => {
+                          const newConfigs = [...equipmentConfigs];
+                          newConfigs[idx].maxSize = Math.max(parseInt(e.target.value) || 1, config.minSize);
+                          setEquipmentConfigs(newConfigs);
+                        }}
+                        disabled={isRunning}
+                        className="w-16 px-2 py-1 border rounded text-center"
+                      />
+                    </div>
+                  </td>
+                  <td className="px-3 py-2">
+                    <input 
+                      type="text" 
+                      value={config.excludeSizesInput}
+                      onChange={(e) => {
+                        const newConfigs = [...equipmentConfigs];
+                        newConfigs[idx].excludeSizesInput = e.target.value;
+                        const values = e.target.value
+                          .split(',')
+                          .map(v => v.trim())
+                          .filter(v => v !== '')
+                          .map(v => parseInt(v))
+                          .filter(v => !isNaN(v));
+                        newConfigs[idx].excludeSizes = values;
+                        setEquipmentConfigs(newConfigs);
+                      }}
+                      disabled={isRunning}
+                      placeholder="예: 3,4"
+                      className="w-32 px-2 py-1 border rounded"
+                    />
+                    {config.excludeSizes.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {config.excludeSizes.map(size => (
+                          <span key={size} className="inline-block px-1.5 py-0.5 bg-red-100 text-red-700 text-xs rounded">
+                            {size}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {jobs.length > 0 && (
+        <div className="bg-white p-6 rounded-lg shadow mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold">작업 목록</h2>
+            <div className="text-sm text-gray-600">
+              전체: {jobs.length}개 / 1차: {jobs.filter(j => j.batch === 1).length}개 / 
+              2차: {jobs.filter(j => j.batch === 2).length}개 / 
+              3차: {jobs.filter(j => j.batch === 3).length}개
+            </div>
+          </div>
+          <div className="overflow-x-auto max-h-64 overflow-y-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-100 sticky top-0">
+                <tr>
+                  <th className="px-3 py-2 text-left">작업 ID</th>
+                  <th className="px-3 py-2 text-left">크기</th>
+                  <th className="px-3 py-2 text-left">긴급 여부</th>
+                  <th className="px-3 py-2 text-left">할당차수</th>
+                  <th className="px-3 py-2 text-left">색상</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.map((job, idx) => (
+                  <tr key={job.id} className="border-b hover:bg-gray-50">
+                    <td className="px-3 py-2 font-medium">
+                      <div className="flex items-center gap-2">
+                        <span>작업 {job.id}</span>
+                        <span className={`px-1.5 py-0.5 text-xs rounded ${
+                          job.batch === 1 ? 'bg-blue-100 text-blue-700' : 
+                          job.batch === 2 ? 'bg-green-100 text-green-700' : 
+                          'bg-purple-100 text-purple-700'
+                        }`}>
+                          {job.batch}차
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <input 
+                        type="number" 
+                        min="1" 
+                        max="10" 
+                        value={job.size}
+                        onChange={(e) => {
+                          const newJobs = [...jobs];
+                          newJobs[idx].size = parseInt(e.target.value) || 1;
+                          setJobs(newJobs);
+                        }}
+                        disabled={isRunning}
+                        className="w-16 px-2 py-1 border rounded"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <select
+                        value={job.priority}
+                        onChange={(e) => {
+                          const newJobs = [...jobs];
+                          newJobs[idx].priority = e.target.value;
+                          setJobs(newJobs);
+                        }}
+                        disabled={isRunning}
+                        className={`px-2 py-1 rounded text-xs border ${
+                          job.priority === 'high' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        <option value="normal">일반</option>
+                        <option value="high">긴급</option>
+                      </select>
+                    </td>
+                    <td className="px-3 py-2">
+                      <select
+                        value={job.batch}
+                        onChange={(e) => {
+                          const newJobs = [...jobs];
+                          newJobs[idx].batch = parseInt(e.target.value);
+                          setJobs(newJobs);
+                        }}
+                        disabled={isRunning}
+                        className={`px-2 py-1 rounded text-xs border ${
+                          job.batch === 1 ? 'bg-blue-100 text-blue-700' : 
+                          job.batch === 2 ? 'bg-green-100 text-green-700' : 
+                          'bg-purple-100 text-purple-700'
+                        }`}
+                      >
+                        <option value="1">1차</option>
+                        <option value="2">2차</option>
+                        <option value="3">3차</option>
+                      </select>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="w-8 h-4 rounded" style={{ backgroundColor: job.color }} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      
+          </div>
+          {/* 왼쪽 영역 끝 */}
+
+          {/* 리사이저 바 */}
+          <div 
+            className="cursor-col-resize flex items-center justify-center select-none"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setIsResizing(true);
+            }}
+            style={{ 
+              width: isResizing ? '8px' : '6px',
+              backgroundColor: isResizing ? 'rgb(167, 43, 42)' : 'rgb(116, 102, 97)',
+              transition: 'all 0.2s'
+            }}
+          >
+            <div className="w-1 h-16 bg-white opacity-40 rounded-full"></div>
+          </div>
+
+          {/* 오른쪽: 시뮬레이션 실행 및 결과 영역 */}
+          <div className="overflow-y-auto p-6 space-y-6" style={{ backgroundColor: '#1a1a1a', width: `${100 - leftWidth}%` }}>
+
+      {/* 제어 패널 */}
+      <div className="p-4 rounded-lg shadow mb-4" style={{ backgroundColor: '#2d2d2d' }}>
+        <div className="flex items-center gap-2">
+          <button onClick={startSimulation} disabled={isRunning}
+            className="px-3 py-2 text-white text-sm rounded disabled:bg-gray-400 flex items-center gap-1.5"
+            style={{ backgroundColor: isRunning ? '' : 'rgb(167, 43, 42)' }}
+            onMouseEnter={(e) => !isRunning && (e.currentTarget.style.backgroundColor = 'rgb(147, 33, 32)')}
+            onMouseLeave={(e) => !isRunning && (e.currentTarget.style.backgroundColor = 'rgb(167, 43, 42)')}>
+            <Play size={16} /><span>시작</span>
+          </button>
+          <button onClick={() => setIsPaused(!isPaused)} disabled={!isRunning}
+            className="px-3 py-2 bg-yellow-500 text-white text-sm rounded hover:bg-yellow-600 disabled:bg-gray-400 flex items-center gap-1.5">
+            <Pause size={16} /><span>{isPaused ? '재개' : '일시정지'}</span>
+          </button>
+          <button onClick={resetSimulation}
+            className="px-3 py-2 text-white text-sm rounded flex items-center gap-1.5"
+            style={{ backgroundColor: 'rgb(116, 102, 97)' }}
+            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'rgb(96, 82, 77)'}
+            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'rgb(116, 102, 97)'}>
+            <RotateCcw size={16} /><span>리셋</span>
+          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <label className="text-xs text-gray-300">속도:</label>
+            <input type="range" min="0.5" max="3" step="0.5" value={speed}
+              onChange={(e) => setSpeed(parseFloat(e.target.value))} className="w-24" />
+            <span className="text-xs font-medium text-gray-300 w-8">{speed}x</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 차수 도착 버튼 - 타임라인 바로 위 */}
+      {isRunning && (
+        <div className="bg-white p-4 rounded-lg shadow mb-6">
+          <div className="flex items-center gap-3">
+            <span className="text-sm font-medium text-gray-700">작업 도착:</span>
+            {[2, 3].map(batchNum => {
+              const isArrived = arrivedBatches.includes(batchNum);
+              return (
+                <button 
+                  key={batchNum}
+                  onClick={() => arriveBatch(batchNum)} 
+                  disabled={isArrived}
+                  className={`px-4 py-2 text-sm rounded transition-colors ${
+                    isArrived ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'text-white'
+                  }`}
+                  style={!isArrived ? { backgroundColor: 'rgb(167, 43, 42)' } : {}}
+                  onMouseEnter={(e) => !isArrived && (e.currentTarget.style.backgroundColor = 'rgb(147, 33, 32)')}
+                  onMouseLeave={(e) => !isArrived && (e.currentTarget.style.backgroundColor = 'rgb(167, 43, 42)')}
+                >
+                  {isArrived ? `${batchNum}차 도착완료 ✓` : `${batchNum}차 작업 도착`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {equipmentStates1.length > 0 && renderTimeline(equipmentStates1, maxTime1, algorithm1, stats1)}
+      {compareMode && equipmentStates2.length > 0 && renderTimeline(equipmentStates2, maxTime2, algorithm2, stats2)}
+      
+      {/* 설비별 할당 작업 상세 */}
+      {equipmentStates1.length > 0 && renderEquipmentDetails(equipmentStates1, algorithm1)}
+      {compareMode && equipmentStates2.length > 0 && renderEquipmentDetails(equipmentStates2, algorithm2)}
+
+      {allocationLogs1.length > 0 && (
+        <div className="bg-white p-6 rounded-lg shadow mb-6">
+          <h2 className="text-lg font-semibold mb-4">
+            {algorithm1 === 'realtime' ? '실시간 할당 기록' : '할당 계산 과정'} - {algorithmOptions.find(opt => opt.value === algorithm1)?.label}
+          </h2>
+          <div className="space-y-3 max-h-96 overflow-y-auto">
+            {allocationLogs1.map((log, idx) => (
+              <div key={idx} className="border rounded p-4 bg-gray-50">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <span className="text-sm text-gray-600">{log.time.toFixed(1)}초</span>
+                    <span className="ml-3 font-semibold">
+                      작업 {log.job.id} (크기: {log.job.size}
+                      {log.job.priority === 'high' && <span className="ml-2 text-red-600">긴급</span>})
+                    </span>
+                  </div>
+                </div>
+                <div className="text-sm space-y-2">
+                  <div className="text-gray-700">
+                    <span className="font-medium">선택 이유:</span> {log.reason}
+                  </div>
+                  {log.allOptions && (
+                    <div className="bg-white p-2 rounded border">
+                      <div className="text-xs font-medium text-gray-600 mb-1">설비별 상태:</div>
+                      {log.allOptions.map((opt, i) => (
+                        <div key={i} className={`text-xs font-mono ${opt.selected ? 'text-blue-600 font-bold' : 'text-gray-600'}`}>
+                          {opt.name}: 누적 {opt.time}초
+                          {opt.completeTime && ` → 완료예정 ${opt.completeTime}초`}
+                          {opt.adjustedTime && opt.isPreferred && ` (선호범위 보너스: ${opt.adjustedTime}초)`}
+                          {opt.selected && ' ✓'}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="text-gray-600 font-mono text-xs bg-white p-2 rounded">
+                    처리시간 = {log.job.size} / {
+                      equipmentConfigs.find(e => e.name === log.equipName)?.speed
+                    } = {log.duration.toFixed(2)}초
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {compareMode && allocationLogs2.length > 0 && (
+        <div className="bg-white p-6 rounded-lg shadow mb-6">
+          <h2 className="text-lg font-semibold mb-4">
+            {algorithm2 === 'realtime' ? '실시간 할당 기록' : '할당 계산 과정'} - {algorithmOptions.find(opt => opt.value === algorithm2)?.label}
+          </h2>
+          <div className="space-y-3 max-h-96 overflow-y-auto">
+            {allocationLogs2.map((log, idx) => (
+              <div key={idx} className="border rounded p-4 bg-gray-50">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <span className="text-sm text-gray-600">{log.time.toFixed(1)}초</span>
+                    <span className="ml-3 font-semibold">
+                      작업 {log.job.id} (크기: {log.job.size}
+                      {log.job.priority === 'high' && <span className="ml-2 text-red-600">긴급</span>})
+                    </span>
+                  </div>
+                </div>
+                <div className="text-sm space-y-2">
+                  <div className="text-gray-700">
+                    <span className="font-medium">선택 이유:</span> {log.reason}
+                  </div>
+                  {log.allOptions && (
+                    <div className="bg-white p-2 rounded border">
+                      <div className="text-xs font-medium text-gray-600 mb-1">설비별 상태:</div>
+                      {log.allOptions.map((opt, i) => (
+                        <div key={i} className={`text-xs font-mono ${opt.selected ? 'text-blue-600 font-bold' : 'text-gray-600'}`}>
+                          {opt.name}: 누적 {opt.time}초
+                          {opt.completeTime && ` → 완료예정 ${opt.completeTime}초`}
+                          {opt.adjustedTime && opt.isPreferred && ` (선호범위 보너스: ${opt.adjustedTime}초)`}
+                          {opt.selected && ' ✓'}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="text-gray-600 font-mono text-xs bg-white p-2 rounded">
+                    처리시간 = {log.job.size} / {
+                      equipmentConfigs.find(e => e.name === log.equipName)?.speed
+                    } = {log.duration.toFixed(2)}초
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+          </div>
+          {/* 오른쪽 영역 끝 */}
+        </div>
+        {/* 좌우 분할 끝 */}
+      </div>
+      {/* 메인 컨테이너 끝 */}
+    </>
+  );
+};
+
+
+    // ReactDOM 렌더링
+    ReactDOM.render(<EquipmentSchedulerV2 />, document.getElementById('root'));
+  </script>
+</body>
+</html>
